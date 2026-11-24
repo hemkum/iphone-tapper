@@ -1,0 +1,11 @@
+.DS_Store
+# Chat archive and the original plan: private, local only
+.chats/
+*.zip
+# Build outputs
+app/Tapper.app/
+helper/target/
+sim/simhelper
+touchlab/build/
+xcuserdata/
+*.xcuserstate
