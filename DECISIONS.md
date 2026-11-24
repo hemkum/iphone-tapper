@@ -53,3 +53,7 @@
 - **Landscape:** the phone streams landscape apps as a portrait frame with the content turned 90°, so ⌘R (picture rotation, bindings in native coordinates) is correct. Verified: TouchLab in landscape right, Tapper at 90°: J hit A exactly, D/W moved the stick right/up by 59 pt, W+D diagonal.
 - **Aim/fire/spread verified (landscape):** aim finger lands at the area center, 20 mouse pt -> 20 phone pt, re-lands after the 98 pt edge, mouse down -> finger down; LMB pressed B and released; spread 4 pt over 10 taps: sd 2.8 / 4.3 pt, max 8.4 pt.
 - **Test tooling:** `tapper-helper --launch <bundle>` restarts an app over the USB tunnel (no Xcode pairing needed). TouchLab drops its port listener after the phone sleeps; relaunch it with `--launch local.tapper.touchlab`.
+
+## 2026-11-25 · Game profiles
+- **Decision:** one JSON layout per game in `profiles/<name>.json` (bindings, rotation, spread), next to config.json, which keeps global settings and the current profile name. Profiles menu: switch, New, Rename, Delete (confirm), Export / Import a `.tapper.json` file to share. Imports fill missing fields and clamp values (`Layout.sanitized`). The first launch turns the old single config into a "Default" profile.
+- **Why:** each game has its own button positions and orientation; a file is the simplest way to share a layout.

@@ -58,7 +58,11 @@ Open the game on the phone, then press ⌘E in Tapper (edit mode; the first star
 | Control > Touch Spread | Human-like spread: off, 2, 4 or 6 pt |
 | Control > Aim Speed | Mouse look speed, 0.5x to 3x |
 
-Press ⌘E again to play. Controls save at once to `~/Library/Application Support/Tapper/config.json`.
+Press ⌘E again to play. Controls save at once.
+
+## Profiles
+
+One profile per game, in the **Profiles** menu: pick one to switch, or use New, Rename, Delete, Export and Import. Export writes a `.tapper.json` file you can share; Import reads one into a new profile. Each profile keeps its controls, picture rotation and touch spread. Files: `~/Library/Application Support/Tapper/profiles/`.
 
 ## Play
 

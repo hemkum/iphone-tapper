@@ -6,14 +6,17 @@
 //   ⌘L aim area. Drag to move, drag a ring to resize, Delete removes.
 // ⌘R rotates the picture (landscape games). ⌘1 Simulator, ⌘2 iPhone. Up to 5 fingers at once.
 import AppKit
+import UniformTypeIdentifiers
 
 signal(SIGPIPE, SIG_IGN)  // a helper that died must not kill the app when the app writes to it
 if CommandLine.arguments.contains("--selftest") { exit(selfTest() ? 0 : 1) }
 if let i = CommandLine.arguments.firstIndex(of: "--bench") {  // --bench [sim] [trials] [--look file.png]: no window
     let rest = Array(CommandLine.arguments[(i + 1)...])
     let look = rest.firstIndex(of: "--look").flatMap { rest.indices.contains($0 + 1) ? rest[$0 + 1] : nil }
-    let ok = Bench().run(device: !rest.contains("sim"), trials: rest.compactMap { Int($0) }.first ?? 30, look: look,
-                         drag: rest.contains("--drag"), home: rest.contains("--home"))
+    let trials = rest.enumerated().first { $0.offset == 0 || rest[$0.offset - 1] != "--size" ? Int($0.element) != nil : false }
+    let ok = Bench().run(device: !rest.contains("sim"), trials: trials.flatMap { Int($0.element) } ?? 30, look: look,
+                         drag: rest.contains("--drag"), home: rest.contains("--home"),
+                         size: rest.firstIndex(of: "--size").flatMap { rest.indices.contains($0 + 1) ? Double(rest[$0 + 1]) : nil } ?? 400)
     exit(ok ? 0 : 1)
 }
 
@@ -25,7 +28,7 @@ MainActor.assumeIsolated {
 }
 
 @MainActor
-final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     enum Phase { case down, drag, up }
     static let mouseSource = -1  // the mouse's finger source. Keys use their key code.
 
@@ -65,6 +68,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationDidFinishLaunching(_ note: Notification) {
         NSEvent.isMouseCoalescingEnabled = false  // each mouse move goes out at once, not once per display frame
         editing = config.bindings.isEmpty && !demo  // first run: start in EDIT, with the screen picture on
+        if config.profile == nil || !FileManager.default.fileExists(atPath: Profiles.url(config.profile!).path) {
+            config.profile = config.profile ?? "Default"  // first run with profiles: the current controls become one
+            save()
+        }
         buildMenu()
         screen = ScreenView(self)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 395, height: 860),
@@ -183,7 +190,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func updateTitle() {
-        var title = editing ? "Tapper · EDIT" : aiming ? "Tapper · AIMING (` or Esc stops)" : "Tapper · PLAY"
+        var title = "Tapper · \(config.profile ?? "Default") · " + (editing ? "EDIT" : aiming ? "AIMING (` or Esc stops)" : "PLAY")
         if !keyLags.isEmpty {
             let p50 = keyLags.sorted()[keyLags.count / 2]
             title += String(format: " · key → phone %.1f ms", p50 + oneWay)
@@ -199,14 +206,21 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         updateTitle()
     }
 
+    /// Saves config.json and the current profile's file.
     private func save() {
-        do { try config.save() } catch { setStatus("error: cannot save \(Config.url.path): \(error.localizedDescription)") }
+        do {
+            try config.save()
+            try Profiles.save(config.layout, as: config.profile ?? "Default")
+        } catch {
+            setStatus("error: cannot save: \(error.localizedDescription)")
+        }
     }
 
     // MARK: input
 
     /// Local monitor for keyDown, keyUp and flagsChanged. Returns true when the event is used up here.
     private func key(_ e: NSEvent) -> Bool {
+        guard NSApp.modalWindow == nil, NSApp.keyWindow == nil || NSApp.keyWindow === window else { return false }  // dialogs
         let down: Bool
         if e.type == .flagsChanged {
             guard let mask = modifierMasks[e.keyCode] else { return false }  // Command and Caps Lock stay with the system
@@ -300,7 +314,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Mouse monitor. Returns true when aiming used the event.
     private func aimMouse(_ e: NSEvent) -> Bool {
-        guard aiming, !editing else { return false }
+        guard aiming, !editing, NSApp.modalWindow == nil else { return false }
         switch e.type {
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
             aimMove(Double(e.deltaX), Double(e.deltaY))
@@ -497,8 +511,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             control.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = sub
         }
+        let profiles = NSMenu(title: "Profiles")
+        profiles.delegate = self  // rebuilt each time it opens: menuNeedsUpdate
         let bar = NSMenu()
-        for menu in [appMenu, control] {
+        for menu in [appMenu, profiles, control] {
             let item = NSMenuItem()
             item.submenu = menu
             bar.addItem(item)
@@ -526,6 +542,136 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         default: break
         }
         return true
+    }
+
+    // MARK: profiles
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu.title == "Profiles" else { return }
+        menu.removeAllItems()
+        for name in Profiles.names() {
+            let item = menu.addItem(withTitle: name, action: #selector(switchProfile(_:)), keyEquivalent: "")
+            item.representedObject = name
+            item.state = name == config.profile ? .on : .off
+            item.target = self
+        }
+        menu.addItem(.separator())
+        let actions: [(String, Selector)] = [
+            ("New Profile…", #selector(newProfile)), ("Rename Profile…", #selector(renameProfile)),
+            ("Delete Profile…", #selector(deleteProfile)), ("Export Profile…", #selector(exportProfile)),
+            ("Import Profile…", #selector(importProfile)),
+        ]
+        for (title, action) in actions { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
+    }
+
+    @objc func switchProfile(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String, name != config.profile else { return }
+        do { open(name, try Profiles.load(name)) } catch { alert("Cannot open profile \(name)", error.localizedDescription) }
+    }
+
+    /// Makes `layout` the current controls, under profile `name`. The profile left behind keeps its latest state.
+    private func open(_ name: String, _ layout: Layout) {
+        setAiming(false)
+        liftAll()
+        save()
+        config.use(layout)
+        config.profile = name
+        pending = nil
+        selected = nil
+        save()
+        screen.relayout()
+        fitWindow()
+        updateTitle()
+    }
+
+    @objc func newProfile() {
+        setAiming(false)
+        guard let name = ask("New profile (one per game)", "Game") else { return }
+        open(uniqueName(name, taken: Profiles.names()), Layout(rotation: config.rotation, spread: config.spread))
+        if !editing { toggleEdit() }
+    }
+
+    @objc func renameProfile() {
+        setAiming(false)
+        let old = config.profile ?? "Default"
+        guard let name = ask("Rename profile \"\(old)\"", old), name != old else { return }
+        guard !Profiles.names().contains(name) else { return alert("A profile named \(name) exists", "Choose another name.") }
+        config.profile = name
+        save()  // the new file first, then the old one goes
+        if FileManager.default.fileExists(atPath: Profiles.url(name).path) { try? FileManager.default.removeItem(at: Profiles.url(old)) }
+        updateTitle()
+    }
+
+    @objc func deleteProfile() {
+        setAiming(false)
+        let name = config.profile ?? "Default"
+        let a = NSAlert()
+        a.messageText = "Delete profile \"\(name)\"?"
+        a.informativeText = "Its controls are removed for good. Export it first to keep a copy."
+        a.alertStyle = .warning
+        a.addButton(withTitle: "Delete")
+        a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        liftAll()
+        try? FileManager.default.removeItem(at: Profiles.url(name))
+        let next = Profiles.names().first ?? "Default"
+        config.use((try? Profiles.load(next)) ?? Layout(rotation: config.rotation))
+        config.profile = next
+        pending = nil
+        selected = nil
+        save()
+        screen.relayout()
+        fitWindow()
+        updateTitle()
+    }
+
+    /// Writes the current profile to a .tapper.json file to share.
+    @objc func exportProfile() {
+        setAiming(false)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(config.profile ?? "Default").tapper.json"
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try encodeLayout(config.layout).write(to: url, options: .atomic) } catch { alert("Cannot export", error.localizedDescription) }
+    }
+
+    /// Reads a shared .tapper.json file into a new profile and opens it.
+    @objc func importProfile() {
+        setAiming(false)
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let layout = try decodeLayout(Data(contentsOf: url)).sanitized()
+            var base = url.lastPathComponent
+            for suffix in [".json", ".tapper"] where base.hasSuffix(suffix) { base = String(base.dropLast(suffix.count)) }
+            let name = uniqueName(base, taken: Profiles.names())
+            try Profiles.save(layout, as: name)
+            open(name, layout)
+        } catch {
+            alert("Cannot import \(url.lastPathComponent)", "It is not a Tapper profile: \(error.localizedDescription)")
+        }
+    }
+
+    private func ask(_ title: String, _ value: String) -> String? {
+        let a = NSAlert()
+        a.messageText = title
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = value
+        a.accessoryView = field
+        a.addButton(withTitle: "OK")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = field
+        guard a.runModal() == .alertFirstButtonReturn else { return nil }
+        let s = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? nil : s
+    }
+
+    private func alert(_ title: String, _ text: String) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = text
+        a.runModal()
     }
 
     @objc func setSpread(_ sender: NSMenuItem) {

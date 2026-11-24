@@ -1,7 +1,7 @@
 // Bench: `Tapper --bench [sim] [trials]` measures latency on the iPhone (or the simulator) and prints it. No window.
 // Run it on the lock screen or the home screen. Each trial drags 15% to the right and back before it lifts, so the
 // screen only peeks and snaps back: nothing opens. (Injected touches cannot do the home gesture.)
-// `Tapper --bench [sim] --look <file.png>` sends no touch: it only saves the phone's picture, small.
+// `Tapper --bench [sim] --look <file.png> [--size <px>]` sends no touch: it only saves the phone's picture (400 px tall).
 // `--home` presses the iPhone's Home button first (device helper only).
 //   1. Transport: 200 request/reply round trips to dtuhidd (the helper's --rtt). A touch report takes about half.
 //   2. Round trip: a finger moves on the home screen. The time until the Mac has a frame that shows the home screen
@@ -31,7 +31,7 @@ final class Bench {
     private var failed = false
 
     /// Runs the whole bench on the calling (main) thread. Returns false when it could not run.
-    func run(device: Bool, trials: Int, look: String?, drag: Bool = false, home: Bool = false) -> Bool {
+    func run(device: Bool, trials: Int, look: String?, drag: Bool = false, home: Bool = false, size: Double = 400) -> Bool {
         setvbuf(stdout, nil, _IOLBF, 0)
         let name = device ? "tapper-helper" : "simhelper"
         guard let url = Bundle.main.url(forAuxiliaryExecutable: name) else {
@@ -87,7 +87,8 @@ final class Bench {
             lock.unlock()
             guard let image else { return false }
             let ci = CIImage(cvPixelBuffer: image)
-            let small = ci.transformed(by: CGAffineTransform(scaleX: 400 / ci.extent.height, y: 400 / ci.extent.height))
+            let k = min(1, size / ci.extent.height)  // --size: picture height in pixels (default 400, small)
+            let small = ci.transformed(by: CGAffineTransform(scaleX: k, y: k))
             do {
                 try CIContext().writePNGRepresentation(of: small, to: URL(fileURLWithPath: look), format: .RGBA8,
                                                        colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)

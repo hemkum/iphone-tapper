@@ -89,6 +89,16 @@ struct Config: Codable {
     var backend = "sim"  // "sim" (iOS Simulator) or "device" (iPhone over USB)
     var spread: Double? = nil  // phone points: random spread of each touch-down, like a human finger. nil or 0: exact
     var playVideo: Bool? = nil // iPhone: keep the screen picture while playing. nil/false: the phone sends no video then
+    var profile: String? = nil // the game profile in use; its layout is also saved in profiles/<name>.json
+
+    /// The current game's controls, as a profile saves them.
+    var layout: Layout { Layout(bindings: bindings, rotation: rotation, spread: spread) }
+
+    mutating func use(_ l: Layout) {
+        bindings = l.bindings
+        rotation = l.rotation
+        spread = l.spread
+    }
 
     /// ~/Library/Application Support/Tapper/config.json, or $TAPPER_CONFIG.
     static let url: URL = {
@@ -118,6 +128,84 @@ struct Config: Codable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(self).write(to: Config.url, options: .atomic)
     }
+}
+
+/// One game's controls: what a profile saves, and the file that Export and Import share.
+struct Layout: Codable {
+    var bindings: [Binding] = []
+    var rotation = 0
+    var spread: Double? = nil
+
+    init(bindings: [Binding] = [], rotation: Int = 0, spread: Double? = nil) {
+        self.bindings = bindings
+        self.rotation = rotation
+        self.spread = spread
+    }
+
+    /// Values from a shared file, kept inside their ranges. Joysticks without 4 keys are dropped.
+    func sanitized() -> Layout {
+        func clamp(_ v: Double, _ lo: Double, _ hi: Double, _ fallback: Double) -> Double { v.isFinite ? min(max(v, lo), hi) : fallback }
+        var l = self
+        l.rotation = [0, 90, 180, 270].contains(rotation) ? rotation : 0
+        l.spread = spread.map { clamp($0, 0, 20, 0) }
+        l.bindings = bindings.filter { $0.stick == nil || $0.stick?.keys.count == 4 }.map { b in
+            var b = b
+            b.x = clamp(b.x, 0, 1, 0.5)
+            b.y = clamp(b.y, 0, 1, 0.5)
+            if let r = b.stick?.radius { b.stick?.radius = clamp(r, 0.03, 0.5, 0.12) }
+            if let r = b.aim?.radius { b.aim?.radius = clamp(r, 0.03, 0.5, 0.25) }
+            if let s = b.aim?.speed { b.aim?.speed = clamp(s, 0.1, 5, 1) }
+            return b
+        }
+        return l
+    }
+
+    /// Missing fields take their defaults, so a hand-written or older shared file still imports.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bindings = try c.decodeIfPresent([Binding].self, forKey: .bindings) ?? []
+        rotation = try c.decodeIfPresent(Int.self, forKey: .rotation) ?? 0
+        spread = try c.decodeIfPresent(Double.self, forKey: .spread)
+    }
+}
+
+/// Game profiles: one layout file per game in profiles/, next to config.json.
+enum Profiles {
+    static var dir: URL { Config.url.deletingLastPathComponent().appendingPathComponent("profiles") }
+
+    static func url(_ name: String) -> URL {
+        dir.appendingPathComponent(name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-") + ".json")
+    }
+
+    static func names() -> [String] {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return files.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    static func load(_ name: String) throws -> Layout { try decodeLayout(Data(contentsOf: url(name))) }
+
+    static func save(_ layout: Layout, as name: String) throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try encodeLayout(layout).write(to: url(name), options: .atomic)
+    }
+}
+
+func encodeLayout(_ layout: Layout) throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    return try encoder.encode(layout)
+}
+
+func decodeLayout(_ data: Data) throws -> Layout { try JSONDecoder().decode(Layout.self, from: data) }
+
+/// A name not in `taken`: "BGMI", then "BGMI 2", "BGMI 3", ...
+func uniqueName(_ base: String, taken: [String]) -> String {
+    let base = base.isEmpty ? "Game" : base
+    guard taken.contains(base) else { return base }
+    var n = 2
+    while taken.contains("\(base) \(n)") { n += 1 }
+    return "\(base) \(n)"
 }
 
 /// A point of the picture as shown (0...1, y down) to the phone's native portrait point.
@@ -279,6 +367,12 @@ func selfTest() -> Bool {
     check(aimStep(from: (0.7, 0.5), center: (0.5, 0.5), delta: (30, 0), aim: aim, rotation: 0, phonePoints: pts) == nil,
           "aim: leaving the circle returns nil (lift and land again)")
     check(mouseLabel(1001) == "RMB" && mouseLabel(1003) == "M4", "mouse button labels")
+    check(uniqueName("BGMI", taken: ["BGMI", "BGMI 2"]) == "BGMI 3" && uniqueName("X", taken: []) == "X", "unique profile names")
+    let layout = Layout(bindings: [s, Binding(key: 38, label: "J", x: 0.1, y: 0.2, tap: true)], rotation: 90, spread: 4)
+    let back = try? decodeLayout(encodeLayout(layout))
+    check(back?.bindings == layout.bindings && back?.rotation == 90 && back?.spread == 4, "profile layout round trip")
+    check((try? decodeLayout(Data(#"{"bindings": [{"key": 1, "label": "S", "x": 0.5, "y": 0.5}]}"#.utf8)))?.rotation == 0,
+          "a shared layout file without rotation or spread still imports")
     check(gaussianOffset(0) == (0, 0), "spread 0 is exact")
     check((0..<1000).allSatisfy { _ in let o = gaussianOffset(3); return (o.0 * o.0 + o.1 * o.1).squareRoot() <= 7.5 + 1e-9 },
           "spread stays within 2.5 standard deviations")
