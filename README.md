@@ -43,7 +43,7 @@ Keep the phone unlocked while you play: iOS ignores these touches on a locked ph
 
 ## Set up a game
 
-Open the game on the phone, then press ⌘E in Tapper (edit mode). For landscape games, press ⌘R until the picture is upright.
+Open the game on the phone, then press ⌘E in Tapper (edit mode; the first start opens in it). For landscape games, press ⌘R until the picture is upright: the iPhone streams landscape apps sideways.
 
 | Do this | To get |
 |---|---|
@@ -65,6 +65,7 @@ Press ⌘E again to play. Controls save at once to `~/Library/Application Suppor
 - Hold keys: their fingers stay down. WASD moves.
 - **`** (the key left of 1) starts aiming: the cursor hides, the mouse turns the camera, left click fires, right click scopes. Press ` or Esc to stop.
 - Without aiming, the mouse is one more finger: click or drag on the picture.
+- While you play, the iPhone sends no screen picture (less work for the phone): the window shows the last picture, dimmed. Control > Show Screen While Playing keeps it live. Switching between edit and play takes about 2 s.
 - Tapper must be the front app to get your keys. All fingers lift when it is not.
 - The title shows the measured delay from a key press to the phone.
 

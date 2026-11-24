@@ -88,6 +88,7 @@ struct Config: Codable {
     var rotation = 0     // picture rotation, degrees counterclockwise: 0, 90, 180 or 270
     var backend = "sim"  // "sim" (iOS Simulator) or "device" (iPhone over USB)
     var spread: Double? = nil  // phone points: random spread of each touch-down, like a human finger. nil or 0: exact
+    var playVideo: Bool? = nil // iPhone: keep the screen picture while playing. nil/false: the phone sends no video then
 
     /// ~/Library/Application Support/Tapper/config.json, or $TAPPER_CONFIG.
     static let url: URL = {

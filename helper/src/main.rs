@@ -103,6 +103,15 @@ async fn run(out: &Option<Out>) -> Res<()> {
     let mut adapter = proxy.create_software_tunnel()?.to_async_handle();
     let mut handshake = RsdHandshake::new(adapter.connect(rsd_port).await?).await?;
 
+    // --launch <bundle id>: (re)start an app on the phone over this USB tunnel, then exit. Needs no Xcode pairing.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(bundle) = args.iter().position(|a| a == "--launch").and_then(|i| args.get(i + 1)) {
+        let mut apps = idevice::core_device::AppServiceClient::connect_rsd(&mut adapter, &mut handshake).await?;
+        apps.launch_application(bundle.as_str(), &[], true, false, None, None, None).await?;
+        status(out, &format!("launched {bundle}"));
+        return Ok(());
+    }
+
     status(out, "starting screen media stream");
     let mut display = DisplayServiceClient::connect_rsd(&mut adapter, &mut handshake).await?;
     let audio_udp = adapter.bind_udp(0).await?;

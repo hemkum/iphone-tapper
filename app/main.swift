@@ -64,6 +64,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSEvent.isMouseCoalescingEnabled = false  // each mouse move goes out at once, not once per display frame
+        editing = config.bindings.isEmpty && !demo  // first run: start in EDIT, with the screen picture on
         buildMenu()
         screen = ScreenView(self)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 395, height: 860),
@@ -111,6 +112,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: helper
 
+    /// The phone sends its screen in EDIT. In PLAY it sends none (audio-only session, which still unlocks touch,
+    /// measured: 40/40 taps), unless "Show Screen While Playing" is on. The simulator always sends it.
+    private var wantVideo: Bool { config.backend != "device" || editing || config.playVideo == true }
+    private(set) var helperVideo = true
+
     private func startHelper() {
         helper?.stop()
         helper = nil
@@ -118,9 +124,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         session += 1
         let id = session
         let name = config.backend == "device" ? "tapper-helper" : "simhelper"
+        helperVideo = wantVideo
         let v = Video()
-        video = v
-        screen.setVideo(v.layer)
+        if helperVideo || video == nil {  // without video the last picture stays, dimmed, under the controls
+            video = v
+            screen.setVideo(v.layer)
+        }
+        screen.redraw()
         guard let url = Bundle.main.url(forAuxiliaryExecutable: name) else {
             return setStatus("\(name) is not in the app: run app/build.sh")
         }
@@ -131,7 +141,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
         }
         do {
-            let h = try Helper(url, arguments: ["--app", "--rtt", "50"], onMessage: { [weak self] tag, body in
+            let h = try Helper(url, arguments: ["--app", "--rtt", "50"] + (helperVideo ? [] : ["--no-video"]),
+                               onMessage: { [weak self] tag, body in
                 switch tag {
                 case UInt8(ascii: "K"), UInt8(ascii: "F"):
                     v.feed(body, key: tag == UInt8(ascii: "K"))
@@ -474,6 +485,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         control.addItem(withTitle: "Bind Left Click Here", action: #selector(bindLeftClick), keyEquivalent: "b").target = self
         control.addItem(withTitle: "Quick Tap (Not Hold)", action: #selector(toggleQuickTap), keyEquivalent: "t").target = self
         control.addItem(.separator())
+        control.addItem(withTitle: "Show Screen While Playing", action: #selector(togglePlayVideo), keyEquivalent: "").target = self
         for (title, values, action) in [("Touch Spread", [0, 2, 4, 6], #selector(setSpread(_:))),
                                         ("Aim Speed", [5, 10, 15, 20, 30], #selector(setAimSpeed(_:)))] {
             let sub = NSMenu(title: title)
@@ -500,6 +512,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(useSimulator): item.state = config.backend == "sim" ? .on : .off
         case #selector(useIPhone): item.state = config.backend == "device" ? .on : .off
         case #selector(setSpread(_:)): item.state = Int(config.spread ?? 0) == item.tag ? .on : .off
+        case #selector(togglePlayVideo):
+            item.state = config.playVideo == true ? .on : .off
+            return config.backend == "device"
         case #selector(setAimSpeed(_:)):
             let speed = config.bindings.first(where: { $0.aim != nil })?.aim?.speed ?? 1
             item.state = Int((speed * 10).rounded()) == item.tag ? .on : .off
@@ -574,8 +589,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         editing.toggle()
         pending = nil
         selected = nil
+        if wantVideo != helperVideo { startHelper() }  // the screen picture on for EDIT, off for PLAY (iPhone)
         updateTitle()
         screen.redraw()
+    }
+
+    @objc func togglePlayVideo() {
+        config.playVideo = config.playVideo == true ? nil : true
+        save()
+        if wantVideo != helperVideo { startHelper() }
     }
 
     @objc func rotate() {
@@ -835,18 +857,28 @@ final class ScreenView: NSView {
             }
         }
         if let p = c.pending { drawMarker(viewPoint(p.0, p.1), "?", .systemOrange, strong: true, quick: false) }
+        if !edit && !c.helperVideo {
+            NSColor.black.withAlphaComponent(0.45).setFill()  // a still picture, not live: dim it
+            NSBezierPath(rect: picture).fill()
+            banner("Playing: look at the phone · ⌘E to edit")
+        }
         guard edit else { return }
         let areaSelected = c.selected.map { !c.config.bindings[$0].isSpot } ?? false
         let hint = areaSelected ? "Drag to move · drag the ring to resize · Delete removes"
             : c.pending != nil || c.selected != nil ? "Press a key or right-click · ⌘B left click · ⌘T quick tap · ⌘J joystick · ⌘L aim"
             : "Click a spot, then press a key · ⌘J joystick · ⌘L aim area"
+        banner(hint)
+    }
+
+    /// A one-line hint at the top of the picture.
+    private func banner(_ text: String) {
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white]
-        let size = (hint as NSString).size(withAttributes: attrs)
+        let size = (text as NSString).size(withAttributes: attrs)
         let r = picture
         let box = CGRect(x: r.midX - size.width / 2 - 8, y: r.maxY - size.height - 20, width: size.width + 16, height: size.height + 8)
         NSColor.black.withAlphaComponent(0.65).setFill()
         NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
-        (hint as NSString).draw(at: CGPoint(x: box.minX + 8, y: box.minY + 4), withAttributes: attrs)
+        (text as NSString).draw(at: CGPoint(x: box.minX + 8, y: box.minY + 4), withAttributes: attrs)
     }
 
     /// A joystick: its ring and one key label per direction, as the picture shows them (view y goes up).
