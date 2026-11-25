@@ -399,7 +399,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
         guard aiming, let b = config.bindings.first(where: { $0.aim != nil && active($0) }), let aim = b.aim else { return }
         guard let f = fingers.held[Controller.aimSource] else {
             if let f = fingers.take(Controller.aimSource) {  // the first move lands the finger
-                aimAt = vary(b.x, b.y, source: Controller.aimSource)
+                aimAt = aimLanding(b, toward: (dx, dy))
                 touch(f, aimAt.0, aimAt.1)
             }
             return
@@ -412,10 +412,24 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
             _ = fingers.drop(Controller.aimSource)
             helper?.send("u \(f)")
             if let g = fingers.take(Controller.aimSource) {
-                aimAt = vary(b.x, b.y, source: Controller.aimSource)
+                aimAt = aimLanding(b, toward: (dx, dy))
                 touch(g, aimAt.0, aimAt.1)
             }
         }
+    }
+
+    /// Where a new aim swipe lands: on the side of the area away from the mouse's direction, half way to the ring,
+    /// so the swipe has room to run (a thumb re-plants behind its direction of travel). Plus human variance.
+    private func aimLanding(_ b: Binding, toward d: (Double, Double)) -> (Double, Double) {
+        var x = b.x, y = b.y
+        let (nx, ny) = toNativeDirection(d.0, d.1, config.rotation)
+        let len = (nx * nx + ny * ny).squareRoot()
+        if let aim = b.aim, len > 0 {
+            let p = phonePoints, back = aim.radius * p.0 * 0.5
+            x -= nx / len * back / p.0
+            y -= ny / len * back / p.1
+        }
+        return vary(min(max(x, 0), 1), min(max(y, 0), 1), source: Controller.aimSource)
     }
 
     /// A mouse button while aiming presses the spots bound to it (LMB fire, RMB scope, ...).
