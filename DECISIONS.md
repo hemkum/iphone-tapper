@@ -57,3 +57,10 @@
 ## 2026-11-25 · Game profiles
 - **Decision:** one JSON layout per game in `profiles/<name>.json` (bindings, rotation, spread), next to config.json, which keeps global settings and the current profile name. Profiles menu: switch, New, Rename, Delete (confirm), Export / Import a `.tapper.json` file to share. Imports fill missing fields and clamp values (`Layout.sanitized`). The first launch turns the old single config into a "Default" profile.
 - **Why:** each game has its own button positions and orientation; a file is the simplest way to share a layout.
+
+## 2026-11-26 · Layers, several spots per key, editor panel, human variance, BGMI profile
+- **Layers:** a control has `layer` foot, vehicle or none (both). Caps Lock on = vehicle layer (its LED shows the state); toggling it lifts all fingers. Needed because BGMI's vehicle Back button sits inside the on-foot joystick's touch area, so one key cannot serve both at once.
+- **Several spots per key:** a key presses every spot bound to it in the live layer (F taps Open, Get In and Drive; only the one the game shows reacts). The editor adds a spot instead of moving the old one. Spot fingers use source 20000 + binding index.
+- **Editor panel:** an NSPanel beside the window in EDIT explains the steps and holds per-control (quick tap, layer, delete) and per-game settings: aim sensitivity slider (0.2-4x, also ⌘[ ⌘] in PLAY) and human variance slider (0-12 pt). It replaces the Touch Spread and Aim Speed menus.
+- **Human variance:** per control a habit offset that random-walks with each press and is pulled back (x0.85), an anisotropic scatter on a per-control slant, 6% sloppier touches (x1.8), quick-tap length log-normal 35-110 ms. For testing the user's own shooter with imprecise input. Not built: anything aimed at hiding Tapper from a game's anti-cheat.
+- **BGMI profile** (`profiles/BGMI.tapper.json`, 36 controls, rotation 90) measured from the user's layout 3 HUD and the vehicle "Button Controls" editor. Not yet run in a match.

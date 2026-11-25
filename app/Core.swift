@@ -11,6 +11,7 @@ struct Binding: Codable, Equatable {
     var stick: Stick? = nil
     var aim: Aim? = nil
     var tap: Bool? = nil  // true: a quick tap on key down (lifts after 50 ms) instead of holding while the key is held
+    var layer: String? = nil  // "foot" or "vehicle" (Caps Lock on); nil: both
 
     /// A plain tap/hold spot: not a joystick, not an aim area.
     var isSpot: Bool { stick == nil && aim == nil }

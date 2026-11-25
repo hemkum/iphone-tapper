@@ -223,3 +223,115 @@ private func summary(_ v: [Double]) -> String {
     let q = { (p: Double) in s[Int((Double(s.count - 1) * p).rounded())] }
     return String(format: "min %5.1f  p50 %5.1f  p95 %5.1f  max %5.1f ms  (n=%d)", s[0], q(0.5), q(0.95), s[s.count - 1], s.count)
 }
+
+// MARK: remote driver
+
+extension Bench {
+    /// `Tapper --remote <dir>`: one long USB session (with video) for an agent that drives the phone by pictures.
+    /// Commands go one per line into the FIFO <dir>/in. Each finished command appends a line to <dir>/out.
+    ///   rot <0|90|180|270>              how the picture turns upright (a landscape game: 90 or 270)
+    ///   snap <file> [long side px]      the newest frame as PNG, upright (default 1400 px)
+    ///   tap <u> <v> [ms]                u, v: 0...1 of the upright picture from its top-left (default 80 ms)
+    ///   swipe <u1> <v1> <u2> <v2> [ms]  one finger from 1 to 2 (default 300 ms)
+    ///   down <id> <u> <v>, up <id>      finger 0...4 held or lifted
+    ///   home, quit
+    func remote(dir: String) -> Bool {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        guard let url = Bundle.main.url(forAuxiliaryExecutable: "tapper-helper") else {
+            print("tapper-helper is not in the app")
+            return false
+        }
+        let helper: Helper
+        do {
+            helper = try Helper(url, arguments: ["--app"], onMessage: { [self] tag, body in
+                if tag == UInt8(ascii: "S") {
+                    let text = String(decoding: body, as: UTF8.self)
+                    print("  helper: \(text)")
+                    if text.hasPrefix("error") { failed = true }
+                    if text == "ready" || failed { ready.signal() }
+                } else if tag == UInt8(ascii: "K") || tag == UInt8(ascii: "F") {
+                    feed(body, key: tag == UInt8(ascii: "K"), arrived: now())
+                }
+            }, onExit: { _ in })
+        } catch {
+            print("cannot start the helper: \(error)")
+            return false
+        }
+        defer { helper.stop() }
+        guard ready.wait(timeout: .now() + 60) == .success, !failed else { return false }
+        helper.send("k")
+        let fifo = dir + "/in", outPath = dir + "/out"
+        unlink(fifo)
+        guard mkfifo(fifo, 0o600) == 0, let input = fopen(fifo, "r+") else {
+            print("cannot make \(fifo)")
+            return false
+        }
+        FileManager.default.createFile(atPath: outPath, contents: nil)
+        guard let out = FileHandle(forWritingAtPath: outPath) else { return false }
+        var rot = 0
+        func native(_ u: Double, _ v: Double) -> String {
+            let (x, y) = toNative(min(max(u, 0), 1), min(max(v, 0), 1), rot)
+            return "\(Int(x * 65535)) \(Int(y * 65535))"
+        }
+        print("remote ready: commands to \(fifo)")
+        var buf = [CChar](repeating: 0, count: 512)
+        while fgets(&buf, 512, input) != nil {
+            let f = String(cString: buf).trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").map(String.init)
+            guard let cmd = f.first else { continue }
+            let n = f.dropFirst().compactMap(Double.init)
+            var reply = "ok \(f.joined(separator: " "))"
+            switch cmd {
+            case "rot":
+                rot = Int(n.first ?? 0)
+            case "snap":
+                reply = snap(f.count > 1 ? f[1] : dir + "/snap.png", size: f.count > 2 ? Double(f[2]) ?? 1400 : 1400, rot: rot)
+            case "tap" where n.count >= 2:
+                helper.send("d 4 \(native(n[0], n[1]))")
+                usleep(useconds_t((n.count > 2 ? n[2] : 80) * 1000))
+                helper.send("u 4")
+            case "swipe" where n.count >= 4:
+                let ms = n.count > 4 ? n[4] : 300, steps = max(2, Int(ms / 16))
+                for i in 0...steps {
+                    let k = Double(i) / Double(steps)
+                    helper.send("d 4 \(native(n[0] + (n[2] - n[0]) * k, n[1] + (n[3] - n[1]) * k))")
+                    usleep(16_000)
+                }
+                helper.send("u 4")
+            case "down" where n.count >= 3:
+                helper.send("d \(Int(n[0])) \(native(n[1], n[2]))")
+            case "up" where n.count >= 1:
+                helper.send("u \(Int(n[0]))")
+            case "home":
+                helper.send("b 12 64 1")
+                usleep(100_000)
+                helper.send("b 12 64 0")
+            case "quit":
+                out.write(Data("ok quit\n".utf8))
+                return true
+            default:
+                reply = "bad \(f.joined(separator: " "))"
+            }
+            out.write(Data((reply + "\n").utf8))
+        }
+        return true
+    }
+
+    /// The newest frame, turned upright, as a PNG. Returns the reply line.
+    private func snap(_ path: String, size: Double, rot: Int) -> String {
+        lock.lock()
+        let image = lastImage
+        lock.unlock()
+        guard let image else { return "bad snap: no video yet" }
+        var ci = CIImage(cvPixelBuffer: image).transformed(by: CGAffineTransform(rotationAngle: CGFloat(rot) * .pi / 180))
+        ci = ci.transformed(by: CGAffineTransform(translationX: -ci.extent.minX, y: -ci.extent.minY))
+        let k = min(1, size / max(ci.extent.width, ci.extent.height))
+        ci = ci.transformed(by: CGAffineTransform(scaleX: k, y: k))
+        do {
+            try CIContext().writePNGRepresentation(of: ci, to: URL(fileURLWithPath: path), format: .RGBA8,
+                                                   colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+        } catch {
+            return "bad snap: \(error)"
+        }
+        return "ok snap \(path)"
+    }
+}

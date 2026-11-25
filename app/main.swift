@@ -10,6 +10,9 @@ import UniformTypeIdentifiers
 
 signal(SIGPIPE, SIG_IGN)  // a helper that died must not kill the app when the app writes to it
 if CommandLine.arguments.contains("--selftest") { exit(selfTest() ? 0 : 1) }
+if let i = CommandLine.arguments.firstIndex(of: "--remote"), CommandLine.arguments.indices.contains(i + 1) {
+    exit(Bench().remote(dir: CommandLine.arguments[i + 1]) ? 0 : 1)  // an agent drives the iPhone by pictures
+}
 if let i = CommandLine.arguments.firstIndex(of: "--bench") {  // --bench [sim] [trials] [--look file.png]: no window
     let rest = Array(CommandLine.arguments[(i + 1)...])
     let look = rest.firstIndex(of: "--look").flatMap { rest.indices.contains($0 + 1) ? rest[$0 + 1] : nil }
@@ -46,6 +49,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
     private var status = "starting"
     private var demoStarted = false
     static let stickSource = 10_000  // a joystick's finger source: this + its binding index
+    static let spotSource = 20_000   // a spot's finger source: this + its binding index
+    var editLayer: String? = nil     // EDIT: the layer new controls get (panel)
     private var stickKeys: [Int: Set<UInt16>] = [:]  // PLAY: held keys per joystick (binding index)
     private var stickSettling: Set<Int> = []  // PLAY: joysticks whose finger just landed, first move pending
     private var resizing = false   // EDIT: dragging a joystick's ring
@@ -102,6 +107,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
             }
         }
         startHelper()
+        if editing { showPanel(true) }
     }
 
     func applicationWillTerminate(_ note: Notification) {
@@ -221,28 +227,32 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
     /// Local monitor for keyDown, keyUp and flagsChanged. Returns true when the event is used up here.
     private func key(_ e: NSEvent) -> Bool {
         guard NSApp.modalWindow == nil, NSApp.keyWindow == nil || NSApp.keyWindow === window else { return false }  // dialogs
+        if e.type == .flagsChanged && e.keyCode == 57 {  // Caps Lock: switch between the on-foot and the vehicle keys
+            liftAll()
+            updateTitle()
+            screen.redraw()
+            return false
+        }
         let down: Bool
         if e.type == .flagsChanged {
-            guard let mask = modifierMasks[e.keyCode] else { return false }  // Command and Caps Lock stay with the system
+            guard let mask = modifierMasks[e.keyCode] else { return false }  // Command stays with the system
             down = e.modifierFlags.rawValue & mask != 0
         } else {
             down = e.type == .keyDown
         }
-        let source = Int(e.keyCode)
-        // A lift always goes out, whatever the mode or modifiers.
-        if !down, let f = fingers.drop(source) {
-            helper?.send("u \(f)")
-            screen.redraw()
-            return true
+        // A lift always goes out, whatever the mode, layer or modifiers.
+        if !down {
+            let lifted = liftSpots(key: e.keyCode)
+            let stick = !editing && stickKey(e.keyCode, down: false)
+            if lifted || stick { return true }
         }
-        if !down, !editing, stickKey(e.keyCode, down: false) { return true }
         if e.modifierFlags.contains(.command) { return false }  // menu shortcuts
         if e.type == .keyDown && e.isARepeat { return true }
         if editing {
             if down { bindKey(e) }
             return true
         }
-        if down && e.keyCode == Controller.aimKey && config.bindings.contains(where: { $0.aim != nil }) {
+        if down && e.keyCode == Controller.aimKey && config.bindings.contains(where: { $0.aim != nil && active($0) }) {
             setAiming(!aiming)
             return true
         }
@@ -251,21 +261,45 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
             return true
         }
         if down {
-            if !stickKey(e.keyCode, down: true), let b = config.bindings.first(where: { $0.isSpot && $0.key == e.keyCode }) {
-                press(b, source: source)
-            }
+            if !stickKey(e.keyCode, down: true) { pressSpots(key: e.keyCode) }
             recordLag(e)  // unbound keys count too: they measure the same Mac path without a touch
         }
         return true
     }
 
-    /// A tap/hold spot goes down, with spread. A quick-tap spot lifts by itself after 50 ms.
+    /// Caps Lock on: the vehicle keys are live. A control with no layer works in both.
+    var vehicleLayer: Bool { NSEvent.modifierFlags.contains(.capsLock) }
+
+    func active(_ b: Binding) -> Bool { b.layer == nil || b.layer == (vehicleLayer ? "vehicle" : "foot") }
+
+    /// Presses every spot of this key or mouse button in the live layer: one key can tap several buttons at once
+    /// (F: Open, Get In and Exit Vehicle; only the one the game shows reacts).
+    private func pressSpots(key code: UInt16) {
+        for i in config.bindings.indices where config.bindings[i].isSpot && config.bindings[i].key == code && active(config.bindings[i]) {
+            press(config.bindings[i], source: Controller.spotSource + i)
+        }
+    }
+
+    /// Lifts every spot finger of this key or mouse button, in any layer. True when one was down.
+    private func liftSpots(key code: UInt16) -> Bool {
+        var any = false
+        for i in config.bindings.indices where config.bindings[i].isSpot && config.bindings[i].key == code {
+            if let f = fingers.drop(Controller.spotSource + i) {
+                helper?.send("u \(f)")
+                any = true
+            }
+        }
+        if any { screen.redraw() }
+        return any
+    }
+
+    /// A spot goes down, with human variance. A quick-tap spot lifts by itself after about 50 ms.
     private func press(_ b: Binding, source: Int) {
         guard let f = fingers.take(source) else { return }
-        let (x, y) = spread(b.x, b.y)
+        let (x, y) = vary(b.x, b.y, source: source)
         touch(f, x, y)
         if b.tap == true {
-            after(0.05) {
+            after(tapLength()) {
                 guard self.fingers.held[source] == f else { return }
                 _ = self.fingers.drop(source)
                 self.helper?.send("u \(f)")
@@ -281,11 +315,41 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
         return (Double(screen.native.width) / s, Double(screen.native.height) / s)
     }
 
-    /// A spot plus a fresh random spread (Touch Spread menu), native 0...1. With spread off it is the spot itself.
-    private func spread(_ x: Double, _ y: Double) -> (Double, Double) {
-        let (ox, oy) = gaussianOffset(config.spread ?? 0)
+    /// Where one finger tends to land on one control, as a person's habit.
+    private struct Habit {
+        var x = 0.0, y = 0.0  // phone points from the spot
+        let angle = Double.random(in: 0..<Double.pi)  // this control's slant of scatter
+        let ratio = Double.random(in: 0.55...0.9)     // narrower across the slant than along it
+    }
+    private var habits: [Int: Habit] = [:]
+
+    /// A spot plus human-like variance (editor slider "Human variance", phone points), native 0...1. Each control
+    /// keeps a habit that drifts a little with each press and is pulled back toward the spot, so presses cluster
+    /// and wander like a real thumb. Each press scatters around the habit along a slant of its own, and now and then
+    /// one is sloppier. 0: every touch lands exactly on the spot.
+    private func vary(_ x: Double, _ y: Double, source: Int) -> (Double, Double) {
+        let v = config.spread ?? 0
+        guard v > 0 else { return (x, y) }
+        var h = habits[source] ?? Habit()
+        let (sx, sy) = gaussianOffset(v * 0.25)
+        h.x = h.x * 0.85 + sx
+        h.y = h.y * 0.85 + sy
+        habits[source] = h
+        var (gx, gy) = gaussianOffset(v)
+        if Double.random(in: 0..<1) < 0.06 {
+            gx *= 1.8
+            gy *= 1.8
+        }
+        gx *= h.ratio
+        let dx = h.x + gx * cos(h.angle) - gy * sin(h.angle), dy = h.y + gx * sin(h.angle) + gy * cos(h.angle)
         let p = phonePoints
-        return (min(max(x + ox / p.0, 0), 1), min(max(y + oy / p.1, 0), 1))
+        return (min(max(x + dx / p.0, 0), 1), min(max(y + dy / p.1, 0), 1))
+    }
+
+    /// How long a quick tap stays down: 50 ms exact, or with variance 35-110 ms, most near 55 ms.
+    private func tapLength() -> Double {
+        guard (config.spread ?? 0) > 0 else { return 0.05 }
+        return min(max(0.055 * exp(gaussianOffset(0.3).0), 0.035), 0.11)
     }
 
     // MARK: aiming
@@ -302,11 +366,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
             CGAssociateMouseAndMouseCursorPosition(0)
             NSCursor.hide()
         } else {
-            for source in [Controller.aimSource] + (0..<5).map({ Int(leftMouse) + $0 }) {
-                if let f = fingers.drop(source) { helper?.send("u \(f)") }
-            }
+            if let f = fingers.drop(Controller.aimSource) { helper?.send("u \(f)") }
+            for k in 0..<5 { _ = liftSpots(key: leftMouse + UInt16(k)) }
             CGAssociateMouseAndMouseCursorPosition(1)
             NSCursor.unhide()
+        }
+        if demo && !on {  // the scripted test path also gives back the mouse-button fingers
+            for k in 0..<5 { _ = liftSpots(key: leftMouse + UInt16(k)) }
         }
         updateTitle()
         screen.redraw()
@@ -330,10 +396,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
 
     /// One mouse move while aiming (Mac points, picture orientation, y down).
     func aimMove(_ dx: Double, _ dy: Double) {
-        guard aiming, let b = config.bindings.first(where: { $0.aim != nil }), let aim = b.aim else { return }
+        guard aiming, let b = config.bindings.first(where: { $0.aim != nil && active($0) }), let aim = b.aim else { return }
         guard let f = fingers.held[Controller.aimSource] else {
             if let f = fingers.take(Controller.aimSource) {  // the first move lands the finger
-                aimAt = spread(b.x, b.y)
+                aimAt = vary(b.x, b.y, source: Controller.aimSource)
                 touch(f, aimAt.0, aimAt.1)
             }
             return
@@ -346,26 +412,27 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
             _ = fingers.drop(Controller.aimSource)
             helper?.send("u \(f)")
             if let g = fingers.take(Controller.aimSource) {
-                aimAt = spread(b.x, b.y)
+                aimAt = vary(b.x, b.y, source: Controller.aimSource)
                 touch(g, aimAt.0, aimAt.1)
             }
         }
     }
 
-    /// A mouse button while aiming presses the spot bound to it (LMB fire, RMB scope, ...).
+    /// A mouse button while aiming presses the spots bound to it (LMB fire, RMB scope, ...).
     func mouseButton(_ code: UInt16, down: Bool) {
-        guard aiming else { return }
-        if down, let b = config.bindings.first(where: { $0.isSpot && $0.key == code }) {
-            press(b, source: Int(code))
-        } else if !down, let f = fingers.drop(Int(code)) {
-            helper?.send("u \(f)")
-            screen.redraw()
+        if down {
+            if aiming { pressSpots(key: code) }
+        } else {
+            _ = liftSpots(key: code)
         }
     }
 
     /// PLAY: a key of a joystick moves that joystick's finger. Returns false when no joystick uses the key.
+    /// A press goes to the joystick of the live layer; a release goes to whichever joystick holds the key.
     private func stickKey(_ code: UInt16, down: Bool) -> Bool {
-        guard let i = config.bindings.firstIndex(where: { $0.stick?.keys.contains(code) == true }) else { return false }
+        let found = down ? config.bindings.firstIndex(where: { $0.stick?.keys.contains(code) == true && active($0) })
+            : stickKeys.first(where: { $0.value.contains(code) })?.key
+        guard let i = found else { return false }
         var held = stickKeys[i, default: []]
         if down { held.insert(code) } else { held.remove(code) }
         stickKeys[i] = held
@@ -380,7 +447,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
             // where the finger lands, and iOS would merge two positions sent within one frame. Spread shifts the
             // whole stick for this touch, so the push distance stays exact.
             let b = config.bindings[i]
-            let (cx, cy) = spread(b.x, b.y)
+            let (cx, cy) = vary(b.x, b.y, source: source)
             offsets[source] = (cx - b.x, cy - b.y)
             touch(f, cx, cy)
             stickSettling.insert(i)
@@ -416,14 +483,17 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
             if let i = selected { config.bindings.remove(at: i) }
         default:
             if let i = selected, !config.bindings[i].isSpot { return }  // joysticks and aim areas keep their keys
-            if e.keyCode == Controller.aimKey || config.bindings.contains(where: { $0.stick?.keys.contains(e.keyCode) == true }) {
-                NSSound.beep()  // taken by a joystick, or the aim toggle
+            let layer = selected.map { config.bindings[$0].layer } ?? editLayer
+            let overlap = { (a: String?) in a == nil || layer == nil || a == layer }
+            if e.keyCode == Controller.aimKey
+                || config.bindings.contains(where: { $0.stick?.keys.contains(e.keyCode) == true && overlap($0.layer) }) {
+                NSSound.beep()  // taken by a joystick in the same layer, or the aim toggle
                 return
             }
             let quick = selected.map { config.bindings[$0].tap } ?? nil
-            if let i = selected { config.bindings.remove(at: i) }
-            config.bindings.removeAll { $0.isSpot && $0.key == e.keyCode }  // one spot per key
-            config.bindings.append(Binding(key: e.keyCode, label: keyLabel(e), x: spot.0, y: spot.1, tap: quick))
+            if let i = selected { config.bindings.remove(at: i) }  // a selected spot changes its key
+            // A key may touch several spots (BlueStacks style): a new spot adds to the key, it does not move it.
+            config.bindings.append(Binding(key: e.keyCode, label: keyLabel(e), x: spot.0, y: spot.1, tap: quick, layer: layer))
         }
         save()
     }
@@ -500,17 +570,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
         control.addItem(withTitle: "Quick Tap (Not Hold)", action: #selector(toggleQuickTap), keyEquivalent: "t").target = self
         control.addItem(.separator())
         control.addItem(withTitle: "Show Screen While Playing", action: #selector(togglePlayVideo), keyEquivalent: "").target = self
-        for (title, values, action) in [("Touch Spread", [0, 2, 4, 6], #selector(setSpread(_:))),
-                                        ("Aim Speed", [5, 10, 15, 20, 30], #selector(setAimSpeed(_:)))] {
-            let sub = NSMenu(title: title)
-            for v in values {
-                let name = title == "Touch Spread" ? (v == 0 ? "Off (exact)" : "\(v) pt") : String(format: "%.1f×", Double(v) / 10)
-                let item = sub.addItem(withTitle: name, action: action, keyEquivalent: "")
-                item.tag = v
-                item.target = self
-            }
-            control.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = sub
-        }
+        control.addItem(withTitle: "Aim Sensitivity Down", action: #selector(aimDown), keyEquivalent: "[").target = self
+        control.addItem(withTitle: "Aim Sensitivity Up", action: #selector(aimUp), keyEquivalent: "]").target = self
         let profiles = NSMenu(title: "Profiles")
         profiles.delegate = self  // rebuilt each time it opens: menuNeedsUpdate
         let bar = NSMenu()
@@ -527,13 +588,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
         case #selector(toggleEdit): item.state = editing ? .on : .off
         case #selector(useSimulator): item.state = config.backend == "sim" ? .on : .off
         case #selector(useIPhone): item.state = config.backend == "device" ? .on : .off
-        case #selector(setSpread(_:)): item.state = Int(config.spread ?? 0) == item.tag ? .on : .off
         case #selector(togglePlayVideo):
             item.state = config.playVideo == true ? .on : .off
             return config.backend == "device"
-        case #selector(setAimSpeed(_:)):
-            let speed = config.bindings.first(where: { $0.aim != nil })?.aim?.speed ?? 1
-            item.state = Int((speed * 10).rounded()) == item.tag ? .on : .off
         case #selector(toggleQuickTap):
             item.state = selected.map { config.bindings[$0].tap == true } == true ? .on : .off
             return editing && selected.map { config.bindings[$0].isSpot } == true
@@ -674,15 +731,147 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
         a.runModal()
     }
 
-    @objc func setSpread(_ sender: NSMenuItem) {
-        config.spread = sender.tag == 0 ? nil : Double(sender.tag)
+    @objc func aimDown() { stepAim(-0.1) }
+    @objc func aimUp() { stepAim(0.1) }
+
+    /// Aim sensitivity from the keyboard, in any mode: ⌘[ and ⌘]. The panel has the same as a slider.
+    private func stepAim(_ d: Double) {
+        guard let i = config.bindings.firstIndex(where: { $0.aim != nil }) else { return NSSound.beep() }
+        let v = min(max((config.bindings[i].aim!.speed + d) * 20, 4), 80).rounded() / 20
+        config.bindings[i].aim?.speed = v
         save()
+        setStatus(String(format: "aim sensitivity %.2f×", v))
+        updatePanel()
     }
 
-    @objc func setAimSpeed(_ sender: NSMenuItem) {
-        guard let i = config.bindings.firstIndex(where: { $0.aim != nil }) else { return NSSound.beep() }
-        config.bindings[i].aim?.speed = Double(sender.tag) / 10
+    // MARK: editor panel
+
+    private var panel: NSPanel?
+    private var quickBox: NSButton!, layerSeg: NSSegmentedControl!, aimSlider: NSSlider!, varSlider: NSSlider!
+    private var aimLabel: NSTextField!, varLabel: NSTextField!, selLabel: NSTextField!
+
+    /// The EDIT side panel: what to do, in words, plus the per-game sliders.
+    private func buildPanel() {
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 640), styleMask: [.titled, .utilityWindow, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        p.title = "Edit controls"
+        p.becomesKeyOnlyIfNeeded = true  // its buttons never take the keys away from the picture
+        func text(_ s: String, size: CGFloat = 12, bold: Bool = false) -> NSTextField {
+            let t = NSTextField(wrappingLabelWithString: s)
+            t.font = bold ? .boldSystemFont(ofSize: size) : .systemFont(ofSize: size)
+            t.preferredMaxLayoutWidth = 268
+            return t
+        }
+        func button(_ s: String, _ a: Selector) -> NSButton {
+            let b = NSButton(title: s, target: self, action: a)
+            b.bezelStyle = .rounded
+            return b
+        }
+        quickBox = NSButton(checkboxWithTitle: "Quick tap: lift after ~50 ms even when the key stays down", target: self, action: #selector(toggleQuickTap))
+        layerSeg = NSSegmentedControl(labels: ["Both", "On foot", "Vehicle"], trackingMode: .selectOne, target: self, action: #selector(layerChanged(_:)))
+        aimSlider = NSSlider(value: 1, minValue: 0.2, maxValue: 4, target: self, action: #selector(aimChanged(_:)))
+        varSlider = NSSlider(value: 0, minValue: 0, maxValue: 12, target: self, action: #selector(varianceChanged(_:)))
+        aimLabel = text("")
+        varLabel = text("")
+        selLabel = text("", bold: true)
+        let views: [NSView] = [
+            text("1 · Buttons", size: 13, bold: true),
+            text("Click a spot on the phone picture, then press a key. That key now touches that spot: tap the key for a tap, hold the key to hold. One key can touch several spots. Right-click a spot for the right mouse button."),
+            text("2 · Joystick, aim, fire", size: 13, bold: true),
+            text("Click the game's control first, then:", size: 11),
+            button("WASD joystick  ⌘J", #selector(addWASD)),
+            button("Arrow-key joystick  ⌥⌘J", #selector(addArrows)),
+            button("Aim area for mouse look  ⌘L", #selector(addAim)),
+            button("Left click fires here  ⌘B", #selector(bindLeftClick)),
+            text("Drag a control to move it, drag a ring to resize it.", size: 11),
+            selLabel, quickBox,
+            text("Works in:", size: 11), layerSeg,
+            button("Delete selected", #selector(deleteSelected)),
+            text("3 · This game", size: 13, bold: true),
+            aimLabel, aimSlider, varLabel, varSlider,
+            text("Play: ` aims (mouse turns the camera), Esc stops. Caps Lock on: vehicle keys. ⌘R turns the picture. ⌘E: done.", size: 11),
+        ]
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 14, right: 16)
+        for v: NSView in [aimSlider, varSlider, layerSeg] { v.widthAnchor.constraint(equalToConstant: 268).isActive = true }
+        p.contentView = stack
+        p.setContentSize(stack.fittingSize)
+        panel = p
+    }
+
+    /// Shows the panel beside the window in EDIT, hides it in PLAY.
+    private func showPanel(_ on: Bool) {
+        if panel == nil { buildPanel() }
+        guard let panel else { return }
+        if on {
+            let f = window.frame, size = panel.frame.size
+            let room = (NSScreen.main?.visibleFrame.maxX ?? f.maxX + size.width + 8) - f.maxX
+            panel.setFrameTopLeftPoint(NSPoint(x: room > size.width + 8 ? f.maxX + 8 : f.minX - size.width - 8, y: f.maxY))
+            window.addChildWindow(panel, ordered: .above)
+            updatePanel()
+        } else {
+            window.removeChildWindow(panel)
+            panel.orderOut(nil)
+        }
+    }
+
+    func updatePanel() {
+        guard let panel, panel.isVisible || editing else { return }
+        let sel = selected.flatMap { config.bindings.indices.contains($0) ? config.bindings[$0] : nil }
+        selLabel.stringValue = sel.map { b in
+            "Selected: " + (b.stick != nil ? "joystick \(b.label)" : b.aim != nil ? "aim area" : "\(b.label) button")
+        } ?? "Selected: nothing (click a control)"
+        quickBox.isEnabled = sel?.isSpot == true
+        quickBox.state = sel?.tap == true ? .on : .off
+        let layer = sel != nil ? sel!.layer : editLayer
+        layerSeg.selectedSegment = layer == "foot" ? 1 : layer == "vehicle" ? 2 : 0
+        let aim = config.bindings.first(where: { $0.aim != nil })?.aim
+        aimSlider.isEnabled = aim != nil
+        aimSlider.doubleValue = aim?.speed ?? 1
+        aimLabel.stringValue = aim.map { String(format: "Aim sensitivity: %.2f× (Tapper's own; ⌘[ ⌘] in play)", $0.speed) }
+            ?? "Aim sensitivity: add an aim area first"
+        let v = config.spread ?? 0
+        varSlider.doubleValue = v
+        varLabel.stringValue = v == 0 ? "Human variance: off (every touch exact)"
+            : String(format: "Human variance: ~%.1f pt, each touch lands like a thumb", v)
+    }
+
+    @objc func layerChanged(_ s: NSSegmentedControl) {
+        let layer: String? = [nil, "foot", "vehicle"][max(s.selectedSegment, 0)]
+        if let i = selected, config.bindings.indices.contains(i) {
+            config.bindings[i].layer = layer
+            save()
+        } else {
+            editLayer = layer
+        }
+        screen.redraw()
+    }
+
+    @objc func aimChanged(_ s: NSSlider) {
+        guard let i = config.bindings.firstIndex(where: { $0.aim != nil }) else { return }
+        config.bindings[i].aim?.speed = (s.doubleValue * 20).rounded() / 20
         save()
+        updatePanel()
+    }
+
+    @objc func varianceChanged(_ s: NSSlider) {
+        let v = (s.doubleValue * 2).rounded() / 2
+        config.spread = v == 0 ? nil : v
+        habits.removeAll()
+        save()
+        updatePanel()
+    }
+
+    @objc func deleteSelected() {
+        guard editing, let i = selected, config.bindings.indices.contains(i) else { return NSSound.beep() }
+        config.bindings.remove(at: i)
+        selected = nil
+        pending = nil
+        save()
+        screen.redraw()
     }
 
     /// Adds the aim area (one per layout) at the clicked spot, or right of the middle. Drag to move, ring to resize.
@@ -690,8 +879,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
         if !editing { toggleEdit() }
         let r = screen.picture
         let spot = pending ?? screen.nativePoint(CGPoint(x: r.midX + r.width / 4, y: r.midY))
+        let speed = config.bindings.first(where: { $0.aim != nil })?.aim?.speed ?? 1
         config.bindings.removeAll { $0.aim != nil }
-        config.bindings.append(Binding(key: .max, label: "AIM", x: spot.0, y: spot.1, aim: Aim(radius: 0.25, speed: 1)))
+        config.bindings.append(Binding(key: .max, label: "AIM", x: spot.0, y: spot.1, aim: Aim(radius: 0.25, speed: speed)))
         pending = nil
         selected = config.bindings.count - 1
         save()
@@ -713,8 +903,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
         }
         if let p, screen.picture.contains(p) { spot = screen.nativePoint(p) }
         guard let spot else { return NSSound.beep() }
-        config.bindings.removeAll { $0.isSpot && $0.key == code }
-        config.bindings.append(Binding(key: code, label: mouseLabel(code), x: spot.0, y: spot.1, tap: quick))
+        config.bindings.append(Binding(key: code, label: mouseLabel(code), x: spot.0, y: spot.1, tap: quick, layer: editLayer))
         pending = nil
         selected = nil
         save()
@@ -736,6 +925,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
         pending = nil
         selected = nil
         if wantVideo != helperVideo { startHelper() }  // the screen picture on for EDIT, off for PLAY (iPhone)
+        showPanel(editing)
         updateTitle()
         screen.redraw()
     }
@@ -762,8 +952,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuItemValidation, N
         if !editing { toggleEdit() }
         let r = screen.picture
         let spot = pending ?? screen.nativePoint(CGPoint(x: r.midX, y: r.midY))
-        config.bindings.removeAll { $0.stick?.keys == keys || ($0.isSpot && keys.contains($0.key)) }
-        config.bindings.append(Binding(key: .max, label: label, x: spot.0, y: spot.1, stick: Stick(keys: keys, radius: 0.12)))
+        config.bindings.removeAll { $0.stick?.keys == keys && $0.layer == editLayer }
+        config.bindings.append(Binding(key: .max, label: label, x: spot.0, y: spot.1, stick: Stick(keys: keys, radius: 0.12), layer: editLayer))
         pending = nil
         selected = config.bindings.count - 1
         save()
@@ -931,7 +1121,10 @@ final class ScreenView: NSView {
         redraw()
     }
 
-    func redraw() { overlay.setNeedsDisplay() }
+    func redraw() {
+        overlay.setNeedsDisplay()
+        c.updatePanel()
+    }
 
     override func setFrameSize(_ s: NSSize) {
         super.setFrameSize(s)
@@ -991,15 +1184,19 @@ final class ScreenView: NSView {
     func drawOverlay() {
         let edit = c.editing
         for (i, b) in c.config.bindings.enumerated() {
-            let source = b.stick != nil ? Controller.stickSource + i : b.aim != nil ? Controller.aimSource : Int(b.key)
+            let source = b.stick != nil ? Controller.stickSource + i : b.aim != nil ? Controller.aimSource : Controller.spotSource + i
+            let on = c.active(b)
+            if !on && !edit { continue }  // PLAY shows only the live layer (Caps Lock: vehicle)
             let held = c.fingers.held[source] != nil || (b.aim != nil && c.aiming)
-            let color: NSColor = held ? .systemGreen : (i == c.selected ? .systemOrange : .white)
+            let base: NSColor = b.layer == "vehicle" ? .systemTeal : .white
+            let color: NSColor = held ? .systemGreen : (i == c.selected ? .systemOrange : base)
+            let strong = on && (edit || held)
             if b.stick != nil {
-                drawStick(b, color, strong: edit || held)
+                drawStick(b, color, strong: strong)
             } else if b.aim != nil {
-                drawAim(b, color, strong: edit || held)
+                drawAim(b, color, strong: strong)
             } else {
-                drawMarker(viewPoint(b.x, b.y), b.label, color, strong: edit || held, quick: b.tap == true)
+                drawMarker(viewPoint(b.x, b.y), b.label, color, strong: strong, quick: b.tap == true)
             }
         }
         if let p = c.pending { drawMarker(viewPoint(p.0, p.1), "?", .systemOrange, strong: true, quick: false) }

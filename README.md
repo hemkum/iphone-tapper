@@ -43,22 +43,18 @@ Keep the phone unlocked while you play: iOS ignores these touches on a locked ph
 
 ## Set up a game
 
-Open the game on the phone, then press ⌘E in Tapper (edit mode; the first start opens in it). For landscape games, press ⌘R until the picture is upright: the iPhone streams landscape apps sideways.
+Open the game on the phone, then press ⌘E in Tapper. The **Edit controls** panel opens beside the window and says what to do. For landscape games, press ⌘R until the picture is upright (the iPhone streams landscape apps sideways).
 
-| Do this | To get |
-|---|---|
-| Click a spot, press a key | A spot that holds a finger while the key is held |
-| Select a spot, ⌘T | Quick tap: lifts after 50 ms even if the key stays down |
-| Right-click or middle-click a spot | That mouse button presses the spot while aiming (scope, ...) |
-| Click a spot, ⌘B | Left click presses the spot while aiming (fire) |
-| Click the game's joystick, ⌘J | WASD joystick there (⌥⌘J: arrow keys) |
-| Click the camera area, ⌘L | Aim area for mouse look |
-| Drag | Move a control. Drag a ring to resize a joystick or aim area |
-| Select, Delete | Remove a control |
-| Control > Touch Spread | Human-like spread: off, 2, 4 or 6 pt |
-| Control > Aim Speed | Mouse look speed, 0.5x to 3x |
+1. **Buttons:** click a spot on the phone picture, then press a key. That key now touches that spot: tap the key for a tap, hold the key to hold (the finger stays down exactly as long as the key). One key can touch several spots, for buttons that appear in different places (F: Open, Get In, Exit Vehicle). Right-click a spot for the right mouse button; ⌘B gives the clicked spot to the left mouse button (fire).
+2. **Joystick and aim:** click the game's joystick, then ⌘J (WASD) or ⌥⌘J (arrow keys). Click the camera area, then ⌘L: the aim area, where the mouse swipes the camera. Drag a control to move it, drag a ring to resize it.
+3. **Selected control:** "Quick tap" lifts after about 50 ms even when the key stays down (for buttons that must never hold). "Works in: Both / On foot / Vehicle" puts it on a layer.
+4. **This game:** *Aim sensitivity* (Tapper's own mouse-to-camera speed, separate from the game's touch sensitivity; ⌘[ and ⌘] while playing) and *Human variance* (off: every touch lands exactly; on: each touch lands a little off, like a thumb - each button drifts and scatters on its own, quick taps vary in length).
 
-Press ⌘E again to play. Controls save at once.
+Press ⌘E to play. Controls save at once.
+
+**Layers:** Caps Lock off = on-foot keys, Caps Lock on = vehicle keys. Its light shows which. The same key can do different things in each (W walks on foot, holds Forward in a car).
+
+A ready BGMI layout (layout 3, button vehicle controls) is in `profiles/BGMI.tapper.json`: Profiles > Import.
 
 ## Profiles
 
