@@ -3,7 +3,6 @@
     {
       "key": 65535,
       "label": "WASD",
-      "layer": "foot",
       "stick": {
         "keys": [
           13,
@@ -29,84 +28,72 @@
     {
       "key": 56,
       "label": "⇧",
-      "layer": "foot",
       "x": 0.7003,
       "y": 0.1586
     },
     {
       "key": 49,
       "label": "Space",
-      "layer": "foot",
       "x": 0.3276,
       "y": 0.9393
     },
     {
       "key": 8,
       "label": "C",
-      "layer": "foot",
       "x": 0.0652,
       "y": 0.8664
     },
     {
       "key": 6,
       "label": "Z",
-      "layer": "foot",
       "x": 0.0683,
       "y": 0.9264
     },
     {
       "key": 12,
       "label": "Q",
-      "layer": "foot",
       "x": 0.5186,
       "y": 0.1243
     },
     {
       "key": 14,
       "label": "E",
-      "layer": "foot",
       "x": 0.5171,
       "y": 0.2157
     },
     {
       "key": 5,
       "label": "G",
-      "layer": "foot",
       "x": 0.0606,
       "y": 0.6429
     },
     {
       "key": 4,
       "label": "H",
-      "layer": "foot",
       "x": 0.0606,
       "y": 0.3479
     },
     {
       "key": 3,
       "label": "F",
-      "layer": "foot",
       "x": 0.2935,
       "y": 0.725
     },
     {
       "key": 3,
       "label": "F",
-      "layer": "foot",
       "x": 0.4332,
       "y": 0.725
     },
     {
       "key": 3,
       "label": "F",
-      "layer": "foot",
       "x": 0.5419,
       "y": 0.7143
     },
     {
       "key": 17,
       "label": "T",
-      "layer": "foot",
       "x": 0.3634,
       "y": 0.4964
     },
@@ -177,81 +164,10 @@
       "y": 0.8764
     },
     {
-      "key": 13,
-      "label": "W",
-      "layer": "vehicle",
-      "x": 0.441,
-      "y": 0.1321
-    },
-    {
-      "key": 1,
-      "label": "S",
-      "layer": "vehicle",
-      "x": 0.2112,
-      "y": 0.1321
-    },
-    {
-      "key": 0,
-      "label": "A",
-      "layer": "vehicle",
-      "x": 0.2904,
-      "y": 0.7371
-    },
-    {
-      "key": 2,
-      "label": "D",
-      "layer": "vehicle",
-      "x": 0.2904,
-      "y": 0.8564
-    },
-    {
-      "key": 56,
-      "label": "⇧",
-      "layer": "vehicle",
-      "x": 0.5575,
-      "y": 0.0664
-    },
-    {
-      "key": 49,
-      "label": "Space",
-      "layer": "vehicle",
-      "x": 0.3168,
-      "y": 0.0536
-    },
-    {
       "key": 3,
       "label": "F",
-      "layer": "vehicle",
       "x": 0.5419,
       "y": 0.8879
-    },
-    {
-      "key": 4,
-      "label": "H",
-      "layer": "vehicle",
-      "x": 0.2904,
-      "y": 0.9486
-    },
-    {
-      "key": 7,
-      "label": "X",
-      "layer": "vehicle",
-      "x": 0.1304,
-      "y": 0.9479
-    },
-    {
-      "key": 12,
-      "label": "Q",
-      "layer": "vehicle",
-      "x": 0.4643,
-      "y": 0.7657
-    },
-    {
-      "key": 14,
-      "label": "E",
-      "layer": "vehicle",
-      "x": 0.4643,
-      "y": 0.8357
     }
   ],
   "rotation": 90
