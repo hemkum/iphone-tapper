@@ -1,0 +1,54 @@
+name: Checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: macOS build and self-tests
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Build Tapper and run the Swift self-test
+        run: |
+          app/build.sh
+          test -x app/Tapper.app/Contents/MacOS/tapper-helper
+      - name: Test the Rust helper
+        run: cargo test --locked --release --manifest-path helper/Cargo.toml
+      - name: Test simulator report encoding without a simulator
+        run: |
+          clang -DSELFTEST -O2 -fobjc-arc -framework Foundation -framework CoreMedia \
+            -framework CoreVideo -framework IOSurface -framework VideoToolbox \
+            sim/simhelper.m -o "$RUNNER_TEMP/simhelper-selftest"
+          "$RUNNER_TEMP/simhelper-selftest"
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan Git history with Gitleaks
+        run: |
+          scan_dir=$(mktemp -d "${RUNNER_TEMP}/gitleaks.XXXXXX")
+          archive="$scan_dir/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' \
+            'https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz' \
+            --output "$archive"
+          printf '%s  %s\n' '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' "$archive" \
+            | sha256sum --check
+          tar -xzf "$archive" -C "$scan_dir" gitleaks
+
+          # Use the published default rules without repository-specific exceptions.
+          printf '[extend]\nuseDefault = true\n' > "$scan_dir/gitleaks.toml"
+          "$scan_dir/gitleaks" git --no-banner --redact=100 --ignore-gitleaks-allow \
+            --config "$scan_dir/gitleaks.toml" --gitleaks-ignore-path "$scan_dir" \
+            --log-opts='--all --full-history' .

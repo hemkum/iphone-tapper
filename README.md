@@ -2,12 +2,14 @@
 
 Play iPhone games with a Mac keyboard and mouse, over a USB cable. Tapper shows the iPhone screen on the Mac, you place controls over the game (as in BlueStacks), and your keys and mouse become touches on the phone.
 
+Tapper is experimental and distributed as source. It uses Apple developer interfaces that may change with iOS or Xcode updates.
+
 - **Tap or hold** a spot with a key. A quick-tap mode is there for toggles.
 - **WASD joystick** (or arrow keys), 8 directions, starts at the stick's center like a thumb.
 - **Mouse look** for shooters: aim mode turns mouse movement into camera swipes. Mouse buttons fire and scope.
 - **Up to 5 fingers** at once.
 - **Human-like spread** (optional): each touch lands a little off the spot, like a real finger.
-- **About 1 ms** from the Mac to the phone's touch system, measured over USB.
+- **1.15 ms median** from Mac send to iOS touch event over USB in a November 2026 TouchLab test on one iPhone 16. Time for the app to receive the event was measured separately. [Test details](DECISIONS.md#2026-11-25--touchlab-a-test-app-on-the-iphone-not-part-of-tapper)
 - **USB only.** Tapper never connects to the phone over Wi-Fi.
 
 ## How it works
@@ -18,19 +20,24 @@ Tapper sends raw multi-touch HID reports to `dtuhidd`, the iPhone's developer to
 
 - A Mac with Apple silicon, macOS 15 or later.
 - Xcode 26 or later (tested with Xcode 27.2), for the build tools and for the phone's developer disk image.
-- Rust, to build the iPhone helper: `brew install rustup`, then `rustup default stable`.
+- Rust with `cargo` on your `PATH`, to build the iPhone helper. On Homebrew, run
+  `brew install rustup`, add `$(brew --prefix rustup)/bin` to `PATH`, then run
+  `rustup default stable`.
 - An iPhone with iOS 27 or later (tested: iPhone 16, iOS 27.0.1) with Developer Mode on: Settings > Privacy & Security > Developer Mode.
 - A USB data cable (a charge-only cable does not work).
 
-## Install
+## Build and install
 
 ```sh
 git clone https://github.com/hemkum/iphone-tapper.git
 cd iphone-tapper
-app/build.sh install
+app/build.sh
 ```
 
-This builds `Tapper.app` with both helpers and copies it to `/Applications`.
+The script builds and ad-hoc signs `app/Tapper.app`, then runs a local logic self-test.
+With Rust installed, the bundle contains both the iPhone and simulator helpers.
+For a local install, run `app/build.sh install`. It builds again and replaces
+`/Applications/Tapper.app` with the new bundle. Remove that bundle to uninstall.
 
 ## First connection
 
@@ -54,7 +61,8 @@ Press ⌘E to play. Controls save at once.
 
 **Layers:** Caps Lock off = on-foot keys, Caps Lock on = vehicle keys. Its light shows which. The same key can do different things in each (W walks on foot, holds Forward in a car).
 
-A ready BGMI layout (layout 3, button vehicle controls) is in `profiles/BGMI.tapper.json`: Profiles > Import.
+An example BGMI layout (layout 3, button vehicle controls) is in
+`profiles/BGMI.tapper.json`. Open it with **Profiles → Import**.
 
 ## Profiles
 
@@ -67,7 +75,7 @@ One profile per game, in the **Profiles** menu: pick one to switch, or use New, 
 - Without aiming, the mouse is one more finger: click or drag on the picture.
 - While you play, the iPhone sends no screen picture (less work for the phone): the window shows the last picture, dimmed. Control > Show Screen While Playing keeps it live. Switching between edit and play takes about 2 s.
 - Tapper must be the front app to get your keys. All fingers lift when it is not.
-- The title shows the measured delay from a key press to the phone.
+- The title estimates delay from a key press to the phone's touch service.
 
 ## Safety
 
@@ -75,11 +83,20 @@ One profile per game, in the **Profiles** menu: pick one to switch, or use New, 
 - `/Applications/Tapper.app/Contents/MacOS/tapper-helper --wifi-off` turns off the phone's Wi-Fi connections to computers (Finder's "Show this iPhone when on Wi-Fi"). In Xcode, also turn off "Connect via network" for the phone.
 - Every finger lifts when Tapper loses focus, when you switch modes, and when it quits.
 
+## Privacy
+
+Tapper processes the connected iPhone's screen frames and Mac input locally. Settings
+and profiles live in `~/Library/Application Support/Tapper/`. Review exported
+profiles, screenshots and logs before sharing them. Keep iPhone pairing records and
+signing files private.
+
 ## Test tools
 
 - `touchlab/`: TouchLab, a small iOS test app (A B X Y buttons and a joystick) that reports every touch to the Mac. `tapper-helper --probe` uses it to check taps, holds, multi-touch, drags and latency on the phone's own clock. Build it with your own team: `xcodebuild -project touchlab/TouchLab.xcodeproj -target TouchLab -sdk iphoneos -allowProvisioningUpdates DEVELOPMENT_TEAM=<your team> build`.
-- `Tapper --selftest`, `cargo test --release` in `helper/`, and the iOS Simulator backend in `sim/`.
+- `app/build.sh` runs the local Swift self-test. Run
+  `cargo test --locked --release --manifest-path helper/Cargo.toml` for the Rust tests.
+  CI also runs a local report-format self-test for the simulator helper.
 
-## Status
+## License and contributions
 
-Private, work in progress. Author: [hemkum](https://github.com/hemkum).
+[MIT](LICENSE) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

@@ -14,7 +14,7 @@ cp ../sim/simhelper "$APP/Contents/MacOS/"
 
 export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
 if command -v cargo >/dev/null; then
-    cargo build --release --quiet --manifest-path ../helper/Cargo.toml
+    cargo build --locked --release --quiet --manifest-path ../helper/Cargo.toml
     cp ../helper/target/release/tapper-helper "$APP/Contents/MacOS/"
 else
     echo "note: cargo not found, so iPhone mode is not built (install Rust: brew install rustup)"
@@ -28,6 +28,7 @@ if [ ! -f Resources/AppIcon.icns ]; then
     rm -rf "$T"
 fi
 cp Resources/AppIcon.icns "$APP/Contents/Resources/"
+cp ../LICENSE "$APP/Contents/Resources/LICENSE"
 
 cat > "$APP/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>

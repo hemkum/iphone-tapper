@@ -1,11 +1,45 @@
 .DS_Store
-# Chat archive and the original plan: private, local only
+
+# Private notes, captures and local profiles
 .chats/
+local/
+.claude/
+CLAUDE.local.md
 *.zip
+*.log
+*.mov
+*.mp4
+*.webm
+profiles/*.tapper.json
+!profiles/BGMI.tapper.json
+
+# Credentials, code signing and USB pairing records
+.env
+.env.*
+.envrc
+*.key
+*.pem
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.entitlements.local
+pairing/
+pairing-records/
+lockdown/
+*.pairrecord
+*pairing*.plist
+id_ed25519
+id_rsa
+
 # Build outputs
 app/Tapper.app/
 helper/target/
 sim/simhelper
 touchlab/build/
+DerivedData/
+*.ipa
+*.xcarchive/
 xcuserdata/
 *.xcuserstate
