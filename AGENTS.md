@@ -19,3 +19,9 @@ device test app.
 Keep chats, pairing records, provisioning profiles, keys, device IDs, personal
 layouts and screen recordings out of Git. Put local work in ignored `local/`.
 Review any profile, screenshot or log before publishing it.
+
+## Public baseline
+
+Start public work from current `main` in [hemkum/iphone-tapper](https://github.com/hemkum/iphone-tapper).
+Port reviewed changes from older copies onto that baseline. Keep private development
+history and personal layouts out of the public repository.
